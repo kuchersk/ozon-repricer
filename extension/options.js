@@ -22,7 +22,7 @@ form.addEventListener('submit', async event => {
     if (!allowed) throw new Error('Нужен доступ к указанному сайту.');
     await pausePilotForConnectionChange();
     await chrome.storage.local.set({ozonSite:{origin:url.origin,token}});
-    status.textContent = 'Настройки сохранены. Можно считать цену или запустить обход трёх товаров.';
+    status.textContent = 'Настройки сохранены. Можно считать цену или запустить обход всего каталога.';
   } catch (error) { status.textContent = error.message; }
 });
 

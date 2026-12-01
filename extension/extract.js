@@ -4,6 +4,7 @@ function readOzonCard() {
   if (url.protocol !== 'https:' || !['www.ozon.ru', 'ozon.ru'].includes(url.hostname) || !sku) {
     return { error: 'Открой карточку товара на ozon.ru.' };
   }
+  if(/captcha|challenge/i.test(url.pathname)||/проверка безопасности|подтвердите.*не робот/i.test(document.title||''))return {error:'Ozon запросил проверку.',code:'blocked'};
 
   function parseRub(text) {
     const formatted = text?.trim();
@@ -19,12 +20,12 @@ function readOzonCard() {
     if (!state?.link) continue;
     try {if (new URL(state.link, url).searchParams.get('product_id') === sku) matches.push(state);}catch{continue;}
   }
-  if (matches.length !== 1) return { error: 'Не удалось однозначно найти блок цен этого артикула.' };
+  if (matches.length !== 1) return { error: 'Не удалось однозначно найти блок цен этого артикула.',code:'price_unconfirmed' };
   const state = matches[0];
-  if (state.isAvailable !== true) return { error: 'Доступность предложения не подтверждена.' };
+  if (state.isAvailable !== true) return { error: 'Товар недоступен.',code:'unavailable' };
 
   const grayRub = state.lexemes?.withoutOzonCard === 'С другими банками' ? parseRub(state.price) : null;
-  if (grayRub === null) return { error: 'Цена «С другими банками» не найдена.' };
+  if (grayRub === null) return { error: 'Цена «С другими банками» не найдена.',code:'price_unconfirmed' };
   const greenRub = state.lexemes?.withOzonCard === 'С банками' ? parseRub(state.cardPrice) : null;
 
   const isMoscow = [...document.querySelectorAll('script:not([src])')].some(node => {
