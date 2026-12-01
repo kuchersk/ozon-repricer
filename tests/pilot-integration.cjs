@@ -97,6 +97,7 @@ async function decision(sku,readAt){for(let i=0;i<100;i++){const p=(await call('
  const issue={sku:more[0].sku,sellerProductId:more[0].sellerProductId,sellerOfferId:more[0].sellerOfferId,status:'unavailable',at};
  assert.equal((await call('/collection-results',issue,extension)).status,200);
  assert.equal((await call('/collection-results',issue,extension)).status,200);
+ assert.equal((await call('/pilot/api')).data.products.find(p=>p.sku===issue.sku).collectionIssue.comment,'Нет в наличии на момент проверки. Карточка пропущена.');
  assert.equal((await call('/collection-results',issue,{})).status,403);
  assert.equal((await call('/pilot/api/check',{sku:more[0].sku})).data.reason,'collection_unavailable');
  assert.equal((await call('/pilot/api/export')).data.products.length,270);

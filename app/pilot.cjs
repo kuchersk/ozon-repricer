@@ -62,7 +62,7 @@ function createPilot(data,contextFor,configure,allTargets=()=>products) {
   function recordIssue(input){
     const c=context(input?.sku),age=Date.now()-Date.parse(input.at);
     if(input.sellerOfferId!==c.product.sellerOfferId||input.sellerProductId!==c.product.sellerProductId||!['unavailable','price_unconfirmed','failed'].includes(input.status)||!(age>=-60000&&age<10800000))throw Error('Результат обхода не подтверждён.');
-    const row={sku:input.sku,status:input.status,at:input.at};
+    const row={sku:input.sku,status:input.status,at:input.at,...(input.status==='unavailable'?{comment:'Нет в наличии на момент проверки. Карточка пропущена.'}:{})};
     const ids=issueIds.get(row.sku);if(ids)for(const [id,value]of ids)if(Date.parse(value.at)<cutoff())ids.delete(id);
     if(!ids?.has(row.at)){fs.appendFileSync(issueFile,JSON.stringify(row)+'\n','utf8');rememberIssue(row);}
     return {saved:true};
