@@ -39,4 +39,12 @@ function ingestionAllowed(req) {
   return extension && (!hosted || equal(req.headers.authorization,ingestionCredentials));
 }
 
-module.exports = { hosted, port, origin, dashboardAllowed, ingestionAllowed };
+// Host-permitted extension GET requests can omit Origin. This exception is
+// limited to read-only discovery; measurement POSTs retain their origin check.
+function pilotDiscoveryAllowed(req) {
+  const source=req.headers.origin;
+  const allowedSource=source===undefined||/^chrome-extension:\/\/[a-p]{32}$/.test(source);
+  return req.method==='GET'&&allowedSource&&(!hosted||equal(req.headers.authorization,ingestionCredentials));
+}
+
+module.exports = { hosted, port, origin, dashboardAllowed, ingestionAllowed, pilotDiscoveryAllowed };

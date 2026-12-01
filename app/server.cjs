@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readSellerPrice, assess, defaultPolicy, validPolicy, measurementIsFresh } = require('./dry-run.cjs');
 const { writePriceOnce } = require('./price-write.cjs');
-const {hosted,port,origin,dashboardAllowed,ingestionAllowed} = require('./runtime.cjs');
+const {hosted,port,origin,dashboardAllowed,ingestionAllowed,pilotDiscoveryAllowed} = require('./runtime.cjs');
 const data = hosted ? '/data' : __dirname;
 if (hosted) fs.accessSync(data,fs.constants.W_OK);
 const {createCatalog} = require('./catalog.cjs');
@@ -157,7 +157,7 @@ const server = http.createServer(async (req,res) => {
     return res.end(fs.readFileSync(path.join(__dirname,file)));
   }
   if(req.method==='GET'&&req.url==='/pilot-products'){
-    if(!ingestionAllowed(req))return json(res,403,{error:'Extension request required'});
+    if(!pilotDiscoveryAllowed(req))return json(res,403,{error:'Не удалось подтвердить подключение расширения. Проверьте адрес сайта и токен приёма замеров.'});
     try{return json(res,200,{mode:'dry_run',products:pilot.targets()});}
     catch{return json(res,422,{error:'Импортируйте каталог с тремя товарами пилота и проверьте их идентификаторы.'});}
   }

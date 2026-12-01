@@ -28,6 +28,12 @@ async function decision(sku,readAt){for(let i=0;i<100;i++){const p=(await call('
  assert.equal((await call('/pilot-products',undefined,extension)).status,422);
  assert.equal((await call('/catalog/api/import',{products:targets.map(p=>({...p,grayTargetRub:4500,floorRub:6000}))})).status,200);
  assert.equal((await call('/pilot-products',undefined,extension)).data.products.length,3);
+ const workerGet={authorization:extension.authorization};
+ assert.equal((await call('/pilot-products',undefined,workerGet)).status,200,'Extension GET without Origin is authenticated by its bearer token');
+ assert.equal((await call('/pilot-products',undefined,{})).status,403);
+ assert.equal((await call('/pilot-products',undefined,{authorization:'Bearer wrong-token'})).status,403);
+ for(const origin of ['https://untrusted.test','null',''])assert.equal((await call('/pilot-products',undefined,{...workerGet,origin})).status,403);
+ assert.equal((await call('/measurements',{},workerGet)).status,403,'Missing Origin is still rejected for measurement POSTs');
  const profiles=targets.map(p=>({sku:p.sku,sellerOfferId:p.sellerOfferId,grayTargetRub:4500,greenFloorRub:3360}));
  assert.equal((await call('/pilot/api/import',{products:profiles})).status,200);
  assert.equal((await call('/pilot/api/import',{products:profiles.map((p,i)=>i===2?{...p,greenFloorRub:9000}:{...p,grayTargetRub:9999})})).status,400);

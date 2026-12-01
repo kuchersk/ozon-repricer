@@ -30,3 +30,5 @@
 `node tests/catalog-integration.cjs` проверяет совместимость с ручным каталогом. Работа с реальными страницами Ozon проверяется владельцем после установки расширения: текущий формат страницы может отличаться от тестовых данных.
 
 Основания для устройства очереди: [жизненный цикл service worker](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle), [устойчивость alarms](https://developer.chrome.com/docs/extensions/reference/api/alarms), [разрешения Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs). Очередь использует сохранённое состояние и восстанавливает alarm, не полагаясь на постоянную работу фонового процесса.
+
+Чтение `/pilot-products` допускает отсутствие Origin при обязательном корректном bearer-токене в hosted-режиме: Chrome с host permission может опускать этот заголовок у GET. Если Origin передан, допускается только chrome-extension. Токен не заменяется Basic-авторизацией панели. Для POST `/measurements` требование подтверждённого Origin расширения сохраняется. См. [правила Origin в Fetch Standard](https://fetch.spec.whatwg.org/#origin-header).
