@@ -12,7 +12,8 @@ global.fetch=async(url,options)=>{
  if(!url.endsWith('/v5/product/info/prices')){fs.writeFileSync('UNEXPECTED-WRITE',url);throw Error('Write forbidden in pilot');}
  if(options.headers['Api-Key']!=='test-read')throw Error('Read key required');
  const ids=JSON.parse(options.body).filter.product_id;
- return new Response(JSON.stringify({items:ids.map(id=>({product_id:id,offer_id:products.find(p=>p.sellerProductId===id)?.sellerOfferId,price:{currency_code:'RUB',price:7000,min_price:7000}}))}));
+ const price=fs.existsSync('mock-price')?Number(fs.readFileSync('mock-price','utf8')):7000;
+ return new Response(JSON.stringify({items:ids.map(id=>({product_id:id,offer_id:products.find(p=>p.sellerProductId===id)?.sellerOfferId,price:{currency_code:'RUB',price,min_price:price}}))}));
 };`);
 const env={...process.env,OZON_OBSERVER_MODE:'hosted',OZON_OBSERVER_ORIGIN:'https://pilot.test',OZON_DASHBOARD_USER:'observer',OZON_DASHBOARD_PASSWORD:'test-pilot-dashboard-long-password',OZON_INGEST_TOKEN:'z'.repeat(40),OZON_PRODUCT_JSON:JSON.stringify({sellerProductId:81269020,sellerOfferId:'M3',grayTargetRub:4008,greenFloorRub:2672}),OZON_ENABLE_M3_AUTO_PILOT:'0',OZON_AUTO_DRY_RUN:'1',OZON_CATALOG_MANUAL_WRITE:'1',OZON_OBSERVER_CLIENT_ID:'test',OZON_OBSERVER_READ_KEY:'test-read',OZON_OBSERVER_WRITE_KEY:'must-never-use'};
 const dashboard={authorization:'Basic '+Buffer.from('observer:'+env.OZON_DASHBOARD_PASSWORD).toString('base64'),origin:'https://pilot.test'};
@@ -53,11 +54,17 @@ async function decision(sku,readAt){for(let i=0;i<100;i++){const p=(await call('
  assert.equal((await call('/measurements',{...newest,readAt:new Date(now-1000).toISOString(),grayRub:9999},extension)).status,200);
  assert.equal((await call('/pilot/api')).data.products[0].measurement.readAt,newest.readAt);
  const p=targets[0],before=(await call('/pilot/api')).data.products[0];
+ fs.writeFileSync(dir+'/mock-price','6950');
+ const changed=(await call('/pilot/api/check',{sku:p.sku})).data;
+ assert.equal(changed.reason,'waiting_for_external_measurement');assert.equal(changed.proposal,null);
+ const fresh={...newest,readAt:new Date(Date.now()+1).toISOString()};
+ assert.equal((await call('/measurements',fresh,extension)).status,200);
+ assert.equal((await decision(p.sku,fresh.readAt)).decision.proposal.priceRub,6940,'Only a measurement taken after the external price change permits a new proposal');
  await call('/pilot/api/settings',{sku:p.sku,grayTargetRub:4500,floorRub:null,greenFloorRub:3360});
  assert.equal((await call('/pilot/api/check',{sku:p.sku})).data.reason,'seller_floor_unset');
  assert.notEqual((await call('/pilot/api')).data.products[0].settingsUpdatedAt,before.settingsUpdatedAt);
  await stop();
- const interrupted={...newest,readAt:new Date(Date.now()).toISOString()};
+ const interrupted={...newest,readAt:new Date(Date.now()+2).toISOString()};
  fs.appendFileSync(dir+'/data/pilot-measurements.jsonl',JSON.stringify(interrupted)+'\n');
  await start();assert.equal((await call('/pilot/api')).data.products[1].measurement.sku,targets[1].sku);
  await decision(p.sku,interrupted.readAt);
@@ -72,5 +79,35 @@ async function decision(sku,readAt){for(let i=0;i<100;i++){const p=(await call('
  assert.equal(assessPilot({...base,seller:{priceRub:7000,limitRub:6990}}).reason,'seller_fields_differ');
  assert.equal(assessPilot({...base,blocked:true}).reason,'write_unconfirmed');
  assert.equal(assessPilot({...base,card:{...card,grayRub:4400}}).proposal.priceRub,7010);
- console.log('PASS: three-SKU intake/authentication, identity, atomic profiles, automatic read-only decisions, deduplication, restart, thresholds and zero writes.');
+ // Expand the same server to a complete catalog, including legacy M3.
+ const more=[{sku:'275647765',sellerProductId:81269020,sellerOfferId:'M3',name:'Legacy M3'},...Array.from({length:266},(_,i)=>({sku:String(9000000+i),sellerProductId:5000000+i,sellerOfferId:'extra-'+i,name:'Extra '+i}))].map(p=>({...p,grayTargetRub:null,floorRub:null}));
+ assert.equal((await call('/catalog/api/import',{products:more})).status,200);
+ assert.equal((await call('/collection-products',undefined,{authorization:extension.authorization})).data.products.length,270);
+ assert.equal((await call('/collection-products',undefined,{})).status,403);
+ for(const [i,target] of more.entries()){
+  const readAt=new Date(Date.now()+i).toISOString();
+  const card={sku:target.sku,pageUrl:'https://www.ozon.ru/product/'+target.sku+'/',grayRub:4600,greenRub:3500,isMoscow:true,isAvailable:true,readAt,collectionMode:'catalog_read_only',sellerProductId:target.sellerProductId,sellerOfferId:target.sellerOfferId};
+  assert.equal((await call('/measurements',{...card,sellerOfferId:'wrong'},extension)).status,422);
+  assert.equal((await call('/measurements',card,extension)).status,200);
+ }
+ await decision(more.at(-1).sku,(await call('/pilot/api')).data.products.at(-1).measurement.readAt);
+ assert.equal((await call('/pilot/api')).data.products.length,270);
+ assert.equal(fs.existsSync(dir+'/data/measurements.jsonl'),false,'Catalog-only M3 collection must not enter the legacy automatic writer');
+ const at=new Date(Date.now()+1000).toISOString();
+ const issue={sku:more[0].sku,sellerProductId:more[0].sellerProductId,sellerOfferId:more[0].sellerOfferId,status:'unavailable',at};
+ assert.equal((await call('/collection-results',issue,extension)).status,200);
+ assert.equal((await call('/collection-results',issue,extension)).status,200);
+ assert.equal((await call('/collection-results',issue,{})).status,403);
+ assert.equal((await call('/pilot/api/check',{sku:more[0].sku})).data.reason,'collection_unavailable');
+ assert.equal((await call('/pilot/api/export')).data.products.length,270);
+ const exported=(await call('/pilot/api/export')).data;
+ assert.equal((await call('/pilot/api/import',exported)).status,200,'Incomplete profiles round trip without invented thresholds');
+ const cleared={...exported.products[0],grayTargetRub:null,policy:{...exported.products[0].policy,greenFloorRub:null}};
+ assert.equal((await call('/pilot/api/import',{products:[cleared]})).status,200);
+ assert.equal((await call('/pilot/api')).data.products[0].policy.greenFloorRub,null,'An explicitly empty floor must not silently retain the old value');
+ assert.ok(Array.isArray((await call('/pilot/api/history/'+more[0].sku)).data));
+ assert.equal(fs.existsSync(dir+'/UNEXPECTED-WRITE'),false);
+ await stop();await start();assert.equal((await call('/pilot/api')).data.products.length,270);
+ assert.equal((await call('/pilot/api')).data.products.find(p=>p.sku===more[0].sku).collectionIssue.status,'unavailable');
+ console.log('PASS: 270-SKU intake/authentication, identity, bulk profiles, read-only M3 isolation, issue reporting, export/import, deduplication, indexed restart and zero writes.');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(stop);

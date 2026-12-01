@@ -163,7 +163,7 @@ function createCatalog(data, legacyBusy) {
     };
   }
   function analysisContext(sku) {
-    return {product:structuredClone(productFor(sku)),blocked:Boolean(pendingFor(sku)),
+    return {product:structuredClone(productFor(sku)),current:currentFor(sku),blocked:Boolean(pendingFor(sku)),
       writes:auditFor(sku).confirmed.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))};
   }
   function configureAnalysis(profiles) {
@@ -174,6 +174,7 @@ function createCatalog(data, legacyBusy) {
     });
     persist();
   }
-  return {handle,auditFor,analysisContext,configureAnalysis};
+  const collectionTargets=()=>state.products.map(({sku,sellerProductId,sellerOfferId,name,status})=>({sku,sellerProductId,sellerOfferId,name,status}));
+  return {handle,auditFor,analysisContext,configureAnalysis,collectionTargets};
 }
 module.exports = {createCatalog};

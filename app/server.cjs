@@ -10,7 +10,7 @@ const {createCatalog} = require('./catalog.cjs');
 const catalog = createCatalog(data, productSku => productSku === '275647765' &&
   (Boolean(pilotKey) || writeState().blocked));
 const {createPilot}=require('./pilot.cjs');
-const pilot=createPilot(data,catalog.analysisContext,catalog.configureAnalysis);
+const pilot=createPilot(data,catalog.analysisContext,catalog.configureAnalysis,catalog.collectionTargets);
 const store = path.join(data, 'measurements.jsonl');
 const log = path.join(data, 'decisions.jsonl');
 const decisions = fs.existsSync(log) ? fs.readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
@@ -145,7 +145,7 @@ const server = http.createServer(async (req,res) => {
   if (req.method === 'GET' && req.url === '/health') return json(res,200,{ok:true});
   if (req.headers.host !== new URL(origin).host ||
       (hosted && req.headers['x-forwarded-proto'] !== 'https')) return json(res,403,{error:'Invalid origin'});
-  const intake = (req.method === 'POST' && req.url === '/measurements') || (req.method === 'GET' && req.url === '/pilot-products');
+  const intake = (req.method === 'POST' && ['/measurements','/collection-results'].includes(req.url)) || (req.method === 'GET' && ['/pilot-products','/collection-products'].includes(req.url));
   if (!intake && !dashboardAllowed(req)) {
     res.setHeader('WWW-Authenticate','Basic realm="Ozon Observer", charset="UTF-8"');
     return json(res,401,{error:'Dashboard authentication required'});
@@ -156,10 +156,15 @@ const server = http.createServer(async (req,res) => {
     res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'});
     return res.end(fs.readFileSync(path.join(__dirname,file)));
   }
-  if(req.method==='GET'&&req.url==='/pilot-products'){
+  if(req.method==='GET'&&['/pilot-products','/collection-products'].includes(req.url)){
     if(!pilotDiscoveryAllowed(req))return json(res,403,{error:'Не удалось подтвердить подключение расширения. Проверьте адрес сайта и токен приёма замеров.'});
-    try{return json(res,200,{mode:'dry_run',products:pilot.targets()});}
+    try{return json(res,200,{mode:'dry_run',products:req.url==='/pilot-products'?pilot.targets():pilot.collectionTargets()});}
     catch{return json(res,422,{error:'Импортируйте каталог с тремя товарами пилота и проверьте их идентификаторы.'});}
+  }
+  if(req.method==='POST'&&req.url==='/collection-results'){
+    if(!ingestionAllowed(req)||req.headers['content-type']!=='application/json')return json(res,403,{error:'Extension request required'});
+    try{let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>4096)return json(res,413,{error:'Too large'});}return json(res,200,pilot.recordIssue(JSON.parse(raw)));}
+    catch(error){return json(res,422,{error:error.message});}
   }
   if(req.url.startsWith('/pilot/api')){
     if(req.method!=='GET'){
@@ -291,7 +296,7 @@ const server = http.createServer(async (req,res) => {
       if (body.length > 4096) return json(res,413,{error:'Too large'});
     }
     const card = JSON.parse(body);
-    if(card?.sku!==sku){
+    if(card?.sku!==sku||card?.collectionMode==='catalog_read_only'){
       try{
         const result=pilot.accept(card);
         if(result.evaluate)pendingPilotMeasurements.add(card.sku);

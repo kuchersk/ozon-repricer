@@ -53,8 +53,9 @@ readButton.addEventListener('click', async () => {
     try {
       showHistory(await saveMeasurement(card));
       lines.push('Замер сохранён.');
-      if ((card.sku === '275647765'||ozonPilotProducts.some(p=>p.sku===card.sku)) && card.isMoscow) {
-        lines.push(await sendMeasurementToSite(card) ? 'Замер отправлен на сайт.' : 'Сайт не принял замер.');
+      if (card.isMoscow) {
+        try{await observerRequest('/measurements',{...card,collectionMode:'catalog_read_only'});lines.push('Замер отправлен на сайт.');}
+        catch(error){lines.push('Сайт не принял замер: '+error.message);}
       }
     } catch {
       lines.push('Замер прочитан, но сохранить его не удалось.');
@@ -103,18 +104,30 @@ function showPilot(state){
   pilotStatus.textContent=state?.status||'Обход ещё не запускался.';
   document.querySelector('#pilot-start').disabled=Boolean(state?.enabled);
   document.querySelector('#pilot-stop').disabled=!state?.enabled;
+  document.querySelector('#pilot-new').disabled=Boolean(state?.enabled);
+  document.querySelector('#pilot-progress').textContent=state?.targets?'Обработано '+((state.stats?.sent||0)+(state.stats?.skipped||0))+' / '+state.targets.length+' · с ценами '+(state.stats?.sent||0)+' · пропуски '+(state.stats?.skipped||0):'Каталог загрузится с сайта при запуске.';
+  document.querySelector('#pilot-retry').disabled=Boolean(state?.enabled)||!state?.failedTargets?.length;
 }
-chrome.storage.local.get('ozonPilotQueue').then(saved=>showPilot(saved.ozonPilotQueue));
+chrome.storage.local.get('ozonPilotQueue').then(saved=>{const state=saved.ozonPilotQueue;showPilot(state);if([15,30,60].includes(state?.intervalSeconds))document.querySelector('#interval').value=String(state.intervalSeconds);document.querySelector('#repeat').checked=Boolean(state?.repeat);});
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.ozonPilotQueue)showPilot(changes.ozonPilotQueue.newValue);});
 document.querySelector('#pilot-start').addEventListener('click',async()=>{
   const button=document.querySelector('#pilot-start');button.disabled=true;
   try{
     const allowed=await chrome.permissions.request({origins:['https://www.ozon.ru/*','https://ozon.ru/*']});
     if(!allowed)throw Error('Для обхода нужен доступ к карточкам Ozon.');
-    const result=await chrome.runtime.sendMessage({action:'startOzonPilot'});
+    const result=await chrome.runtime.sendMessage({action:'startOzonPilot',intervalSeconds:Number(document.querySelector('#interval').value),repeat:document.querySelector('#repeat').checked});
     pilotStatus.textContent=result.status;
   }catch(error){pilotStatus.textContent=error.message;}
   finally{const saved=await chrome.storage.local.get('ozonPilotQueue');button.disabled=Boolean(saved.ozonPilotQueue?.enabled);}
+});
+document.querySelector('#pilot-new').addEventListener('click',async()=>{
+  try{const allowed=await chrome.permissions.request({origins:['https://www.ozon.ru/*','https://ozon.ru/*']});if(!allowed)return;
+    const result=await chrome.runtime.sendMessage({action:'startOzonPilot',newRun:true,intervalSeconds:Number(document.querySelector('#interval').value),repeat:document.querySelector('#repeat').checked});pilotStatus.textContent=result.status;
+  }catch(error){pilotStatus.textContent=error.message;}
+});
+document.querySelector('#pilot-retry').addEventListener('click',async()=>{
+  try{const result=await chrome.runtime.sendMessage({action:'startOzonPilot',retryFailed:true,intervalSeconds:Number(document.querySelector('#interval').value)});pilotStatus.textContent=result.status;}
+  catch(error){pilotStatus.textContent=error.message;}
 });
 document.querySelector('#pilot-stop').addEventListener('click',async()=>{
   try{const result=await chrome.runtime.sendMessage({action:'stopOzonPilot'});pilotStatus.textContent=result.status;}
