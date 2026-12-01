@@ -4,7 +4,8 @@ let pilotRunning=false,fastPilotTimer;
 const pilotState=async()=> (await chrome.storage.local.get(pilotStateKey))[pilotStateKey];
 const pilotSave=state=>chrome.storage.local.set({[pilotStateKey]:state});
 function pilotSku(url){try{const u=new URL(url);return u.protocol==='https:'&&['www.ozon.ru','ozon.ru'].includes(u.hostname)?u.pathname.match(/^\/product\/(?:[^/]+-)?(\d+)\/?$/)?.[1]:null;}catch{return null;}}
-const pilotTabAllowed=(tab,state)=>tab.url==='about:blank'||[state.ownedSku,state.previousOwnedSku].filter(Boolean).includes(pilotSku(tab.url));
+function pilotSearchSku(url){try{const u=new URL(url),ids=u.searchParams.getAll('product_id');return u.protocol==='https:'&&['www.ozon.ru','ozon.ru'].includes(u.hostname)&&/^\/search\/?$/.test(u.pathname)&&ids.length===1&&/^[1-9]\d*$/.test(ids[0])?ids[0]:null;}catch{return null;}}
+const pilotTabAllowed=(tab,state)=>tab.url==='about:blank'||[state.ownedSku,state.previousOwnedSku].filter(Boolean).includes(pilotSku(tab.url)||pilotSearchSku(tab.url));
 async function currentPilot(runId){const state=await pilotState();return state?.enabled&&state.runId===runId?state:null;}
 function pilotError(message){const error=Error(message);error.pause=true;return error;}
 function validTargets(targets){return Array.isArray(targets)&&targets.length>0&&targets.length<=5000&&targets.every(p=>typeof p.sku==='string'&&/^[1-9]\d{0,17}$/.test(p.sku)&&Number.isSafeInteger(p.sellerProductId)&&p.sellerProductId>0&&typeof p.sellerOfferId==='string'&&p.sellerOfferId.length>0&&typeof p.name==='string')&&['sku','sellerProductId','sellerOfferId'].every(key=>new Set(targets.map(p=>p[key])).size===targets.length);}
@@ -59,10 +60,11 @@ async function runPilotStep(){
       if(timeout){state.slot={sku:target.sku,phase:'outbox',kind:'issue',payload:issuePayload(target,'failed')};}
       else{
         const tab=await chrome.tabs.get(state.tabId);
-        if(pilotSku(tab.url)!==target.sku)throw pilotError('Ozon перенаправил вкладку. Проверьте её и продолжите обход.');
-        const [{result:card}]=await chrome.scripting.executeScript({target:{tabId:state.tabId},func:readOzonCard});
+        if((pilotSku(tab.url)||pilotSearchSku(tab.url))!==target.sku)throw pilotError('Ozon перенаправил вкладку. Проверьте её и продолжите обход.');
+        const [{result:card}]=await chrome.scripting.executeScript({target:{tabId:state.tabId},func:readOzonCard,args:[target.sku]});
         state=await currentPilot(runId);if(!state)return;
         if(card?.code==='blocked')throw pilotError('Ozon запросил проверку. Выполните её вручную во вкладке обхода.');
+        if(card?.code==='identity_unconfirmed'||(pilotSearchSku(tab.url)&&card?.code!=='unavailable'))throw pilotError('Перенаправление Ozon не подтвердило наличие этого товара. Проверьте вкладку обхода.');
         if(card?.error){state.slot={sku:target.sku,phase:'outbox',kind:'issue',payload:issuePayload(target,card.code==='unavailable'?'unavailable':'price_unconfirmed')};}
         else{
           if(card?.sku!==target.sku||card.isMoscow!==true||card.isAvailable!==true)throw pilotError('Товар, Москва или доступность не подтверждены. Проверьте вкладку обхода.');
@@ -81,7 +83,7 @@ async function runPilotStep(){
     state.stats ||= {sent:0,skipped:0};state.stats[kind==='measurement'?'sent':'skipped']++;
     state.schemaFailures=(issue==='price_unconfirmed'||issue==='failed')?(state.schemaFailures||0)+1:0;
     if(issue)state.failedTargets=[...new Set([...(state.failedTargets||[]),target.sku])];
-    state.events=[{sku:target.sku,at:new Date().toISOString(),status:issue||'sent'},...(state.events||[])].slice(0,100);
+    state.events=[{sku:target.sku,at:new Date().toISOString(),status:issue||'sent',...(issue==='unavailable'?{comment:'Нет в наличии на момент проверки. Карточка пропущена.'}:{})},...(state.events||[])].slice(0,100);
     state.failures=0;state.slot=null;state.previousOwnedSku=null;state.index++;
     const total=state.targets.length;
     if(state.index>=total){
@@ -89,6 +91,7 @@ async function runPilotStep(){
       if(state.repeat){state.index=0;state.nextAt=Math.max(Date.now()+state.intervalSeconds*1000,state.cycleStartedAt+180*60000);state.newCycle=true;}
       else{state.enabled=false;state.completed=true;}
     }else{state.nextAt=Date.now()+state.intervalSeconds*1000;state.status='Обработано '+state.index+' / '+total+'. С ценами: '+state.stats.sent+', пропуски: '+state.stats.skipped+'.';}
+    if(issue==='unavailable')state.status+=' SKU '+target.sku+': нет в наличии на момент проверки — пропущено.';
     if(state.schemaFailures>=3){state.enabled=false;state.status+=' Три карточки подряд не прочитаны. Проверьте вкладку Ozon и продолжите обход.';}
     await pilotSave(state);await schedulePilot(state);
   }catch(error){
